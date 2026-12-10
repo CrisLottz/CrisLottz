@@ -105,12 +105,9 @@ I specialize in helping companies improve efficiency. I'm passionate about optim
 <p>
   <img src="https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=anthropic&logoColor=white" alt="Claude Code" />
   <img src="https://img.shields.io/badge/Antigravity_CLI-000000?style=for-the-badge&logo=gnometerminal&logoColor=white" alt="Antigravity CLI" />
-  <img src="https://img.shields.io/badge/Cursor-000000?style=for-the-badge&logo=cursor&logoColor=white" alt="Cursor" />
   <img src="https://img.shields.io/badge/MCP_(Model_Context_Protocol)-181717?style=for-the-badge&logo=anthropic&logoColor=white" alt="Model Context Protocol" />
-  <img src="https://img.shields.io/badge/Google_Gemini-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Google Gemini" />
   <img src="https://img.shields.io/badge/Lovable-FF4F8B?style=for-the-badge&logo=lovable&logoColor=white" alt="Lovable" />
   <img src="https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white" alt="Ollama" />
-  <img src="https://img.shields.io/badge/Whisper_(Local_STT)-412991?style=for-the-badge&logo=openai&logoColor=white" alt="Whisper" />
   <img src="https://img.shields.io/badge/OpenCode-121212?style=for-the-badge&logo=gnometerminal&logoColor=white" alt="OpenCode" />
   <img src="https://img.shields.io/badge/Hermes_LLM-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black" alt="Hermes LLM" />
 </p>
