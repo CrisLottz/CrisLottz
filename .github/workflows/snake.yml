@@ -1,0 +1,42 @@
+# Draws the contribution graph as a snake animation in the CrisLottz palette and publishes the SVGs to the
+# `output` branch, which the README reads. Free: it only uses the repository's GITHUB_TOKEN.
+#
+# Dots go from 0 contributions to the most. Dark: Tinta-grey, then Vino and Núcleo up to pink, with a Fósforo snake.
+# Light: Papel, then pink up to deep Vino, with a Tinta snake.
+name: Contribution snake
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # once a day
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snake
+  cancel-in-progress: true
+
+jobs:
+  snake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Draw the snake
+        uses: Platane/snk/svg-only@v3
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            dist/crislottz-snake-dark.svg?color_snake=#E6EBF0&color_dots=#1C1D21,#4A1622,#8C1D33,#C2304F,#FFB0BE
+            dist/crislottz-snake-light.svg?color_snake=#111214&color_dots=#ECE7DC,#FFB0BE,#C2304F,#8C1D33,#4A1622
+
+      - name: Publish to the output branch
+        uses: crazy-max/ghaction-github-pages@v5
+        with:
+          target_branch: output
+          build_dir: dist
+          jekyll: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
