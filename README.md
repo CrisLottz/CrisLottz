@@ -136,9 +136,9 @@ I specialize in helping companies improve efficiency. I'm passionate about optim
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/crislottz-snake-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/crislottz-snake-light.svg" />
-    <img src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/crislottz-snake-dark.svg" alt="CrisLottz's contribution graph, eaten by a snake" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/contributions-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/contributions-light.svg" />
+    <img src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/output/contributions-dark.svg" alt="CrisLottz's contribution calendar" />
   </picture>
 </p>
 
