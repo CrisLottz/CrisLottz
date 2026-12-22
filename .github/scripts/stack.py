@@ -391,6 +391,16 @@ def fitted(techs, width):
     return (text if text.count("·") + 1 == len(techs) and not text.endswith(" ") else text.rstrip(" ·,") + "…"), 11
 
 
+# The look of an old CRT screen, the same as the profile's other cards (their `crt=true`): dark scanlines, darker
+# edges and a soft phosphor glow on what the card shows. It is static: nothing blinks or moves. The scanlines and
+# the vignette cover only the card's own rounded shape, so the page around it is left alone in light and dark mode.
+CRT_DEFS = """<defs>
+<pattern id="crt-scanlines" width="8" height="3" patternUnits="userSpaceOnUse"><rect y="2" width="8" height="1" fill="#000" fill-opacity="0.3"/></pattern>
+<radialGradient id="crt-vignette" cx="50%" cy="50%" r="75%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.45"/></radialGradient>
+<filter id="crt-glow" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="1.2" result="blur"/><feComponentTransfer in="blur" result="halo"><feFuncA type="linear" slope="0.7"/></feComponentTransfer><feMerge><feMergeNode in="halo"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>"""
+
+
 def render(stacks, icons, today):
     """The card, in the colours of the profile's language cards: one row per stack, with its rank, its logos,
     their names, and how many projects and commits it has."""
@@ -412,6 +422,7 @@ def render(stacks, icons, today):
     if not stacks:
         parts.append(f'<text x="{width / 2}" y="{height / 2}" text-anchor="middle" class="name">'
                      'No stack found yet</text>')
+    shape = f'x="0.5" y="0.5" rx="4.5" width="{width - 1}" height="{height - 1}"'
     summary = "; ".join(", ".join(CATALOG[t][0] for t in st["techs"]) for st in stacks) or "none"
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">
 <title id="title">Most used stacks</title>
@@ -424,10 +435,15 @@ def render(stacks, icons, today):
 .note {{ font: 400 11px 'Segoe UI', Ubuntu, Sans-Serif; fill: #9198A1; }}
 .date {{ font: 400 10px 'Segoe UI', Ubuntu, Sans-Serif; fill: #6E7681; }}
 </style>
-<rect x="0.5" y="0.5" rx="4.5" width="{width - 1}" height="{height - 1}" fill="#111214" stroke="#8C1D33"/>
+{CRT_DEFS}
+<rect {shape} fill="#111214" stroke="#8C1D33"/>
+<g filter="url(#crt-glow)">
 <text x="25" y="35" class="header">Most used stacks</text>
 <text x="{width - 25}" y="34" text-anchor="end" class="date">{today:%d %b %Y}</text>
 {chr(10).join(parts)}
+</g>
+<rect {shape} fill="url(#crt-scanlines)"/>
+<rect {shape} fill="url(#crt-vignette)"/>
 </svg>
 """
 
