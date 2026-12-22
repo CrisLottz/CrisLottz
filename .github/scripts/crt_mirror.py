@@ -1,6 +1,6 @@
 """Copies the profile's third-party images with the CRT look of its other cards (crt.py), for the `crt` branch.
 
-shields.io (the technology badges) and the streak card's service draw their own SVGs and take no option for the
+shields.io (the technology and contact badges) and the streak card's service draw their own SVGs and take no option for the
 look, so this copies them: it downloads each source listed in crt_sources.json, adds the CRT layer and writes
 <name>.svg. The README shows https://raw.githubusercontent.com/<owner>/<repo>/crt/<name>.svg instead of the source.
 
