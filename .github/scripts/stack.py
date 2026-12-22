@@ -1,4 +1,4 @@
-"""The stack used most: the technologies used together in one project that carry the most code.
+"""The three stacks used most: technologies used together in the same projects, with the most commits behind them.
 
 It reads every repository the token's user can see as owner, organization member or collaborator (forks left
 out, and only those pushed to in the last STACK_DAYS days, so the card shows what is used now): their languages,
@@ -7,17 +7,21 @@ Cargo.toml, go.mod, *.csproj, pubspec.yaml, docker-compose, Dockerfile, ...). Ea
 it uses. Repositories whose names differ only by a part (-api, -web-client, -backend, ...) are one project, as a
 web client and its API are; a repository kept under two owners (a copy in an organization) counts once.
 
-A stack is a set of technologies used together in one project; its weight is the code of the projects that use
-all of it. Technologies that are each the most used of their kind, but never in the same project, are not a
-stack. The script takes the three technologies (at least one of them not a language) with the most code behind
-them together, then adds every technology all of those projects also share: the card shows the whole stack
-they have in common.
+A stack is a set of technologies used together in one project; its weight is the user's own commits in the
+projects that use all of it (their code breaks ties). Technologies that are each the most used of their kind, but never in the same project, are not a
+stack. The script takes the three technologies (at least one of them not a language, and a database whenever any
+project uses one) with the most commits behind them together, then adds every technology all of those projects also
+share: the whole stack they have in common. Those projects are then set aside and the next stack is found among
+the rest, so the three stacks never share a project. Databases are read from dependencies, compose files, .env
+examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings. The card shows each stack's logos, how many
+projects use it, and the user's own commits on their default branches. A project the user has no commit in (an
+organization repository only others work on) is not their stack and does not count.
 
 The Actions log of a public repository is public: without --verbose it prints no repository names, only counts
 and the stack. It never writes repository names to its output either.
 
 Usage: GITHUB_TOKEN=... python stack.py <out_dir> [--verbose]
-Writes stack.svg and stack.json (the stack, its code and how many projects use it)."""
+Writes stack.svg and stack.json (each stack, its projects, commits and code)."""
 import base64, itertools, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from html import escape
@@ -25,7 +29,8 @@ from pathlib import Path
 
 STACK_DAYS = 365          # repositories pushed to within this many days count
 LANGUAGE_SHARE = 0.15     # a language counts in a project when it is at least this share of its code
-MOST_SHOWN = 9            # logos on the card (three rows of three)
+TOP = 3                   # stacks on the card
+MOST_SHOWN = 8            # logos in a stack's row
 MANIFESTS_PER_REPO = 30
 SKIP_DIRS = ("node_modules/", "vendor/", ".venv/", "venv/", "dist/", "build/", "site-packages/", "__pycache__/",
              "third_party/", ".next/", "bower_components/", "Pods/", "target/")
@@ -103,12 +108,19 @@ COMPOSE_IMAGES = {"mysql": "mysql", "mariadb": "mariadb", "postgres": "postgres"
                   "redis": "redis"}
 MANIFEST_NAMES = {"package.json", "pyproject.toml", "Pipfile", "composer.json", "Cargo.toml", "go.mod",
                   "pubspec.yaml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
-                  "pom.xml", "build.gradle", "build.gradle.kts"}
+                  "pom.xml", "build.gradle", "build.gradle.kts", ".env.example", ".env.sample", ".env.template",
+                  ".env.dist", "schema.prisma", "settings.py"}
+DATABASES = {t for t, (_, kind, _) in CATALOG.items() if kind == "database"}
+# The scheme of a connection URL, or Laravel's DB_CONNECTION, to the database it names.
+DB_SCHEMES = {"postgres": "postgres", "postgresql": "postgres", "pgsql": "postgres", "mysql": "mysql",
+              "mariadb": "mariadb", "sqlite": "sqlite", "sqlite3": "sqlite", "mongodb": "mongodb", "redis": "redis",
+              "rediss": "redis"}
 
-QUERY = """query($cursor: String) { viewer { login repositories(first: 100, after: $cursor, isFork: false,
+QUERY = """query($cursor: String, $me: ID!) { viewer { repositories(first: 100, after: $cursor, isFork: false,
   ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]) {
     pageInfo { hasNextPage endCursor }
-    nodes { nameWithOwner isPrivate pushedAt defaultBranchRef { name }
+    nodes { nameWithOwner isPrivate pushedAt
+      defaultBranchRef { name target { ... on Commit { history(author: {id: $me}) { totalCount } } } }
       languages(first: 20, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name } } } }
 } } }"""
 
@@ -134,8 +146,9 @@ def call(url, body=None, accept="application/vnd.github+json"):
 def repositories():
     """Every repository the token's user can see, as owner, organization member or collaborator (not forks)."""
     nodes, cursor = [], None
+    me = call("https://api.github.com/graphql", {"query": "query { viewer { id } }"})["data"]["viewer"]["id"]
     while True:
-        page = call("https://api.github.com/graphql", {"query": QUERY, "variables": {"cursor": cursor}})
+        page = call("https://api.github.com/graphql", {"query": QUERY, "variables": {"cursor": cursor, "me": me}})
         if page.get("errors"):
             raise SystemExit(f"GraphQL error: {page['errors'][0].get('message', 'unknown')}")
         repos = page["data"]["viewer"]["repositories"]
@@ -234,6 +247,19 @@ def from_manifest(name, text):
         for image in re.findall(r"(?m)^\s*image:\s*[\"']?(?:[\w.\-]+/)?([a-z0-9]+)", text):
             if image in COMPOSE_IMAGES:
                 found.add(COMPOSE_IMAGES[image])
+    elif name.startswith(".env"):
+        # Only which database: the values themselves are never kept or printed.
+        schemes = re.findall(r"(?im)^\s*DB_CONNECTION\s*=\s*[\"']?([a-z0-9]+)", text)
+        schemes += re.findall(r"(?im)^\s*[A-Z0-9_]*_URL\s*=\s*[\"']?([a-z0-9]+)(?:\+[a-z0-9]+)?://", text)
+        found |= {DB_SCHEMES[s.lower()] for s in schemes if s.lower() in DB_SCHEMES}
+    elif name == "schema.prisma":
+        for provider in re.findall(r'(?s)datasource\s+\w+\s*\{[^}]*?provider\s*=\s*"([a-z]+)"', text):
+            if provider in DB_SCHEMES:
+                found.add(DB_SCHEMES[provider])
+    elif name == "settings.py":
+        for engine in re.findall(r"django\.db\.backends\.([a-z0-9]+)", text):
+            if engine in DB_SCHEMES:
+                found.add(DB_SCHEMES[engine])
     return found
 
 
@@ -247,26 +273,48 @@ def project_of(name):
 
 
 def best_stack(projects):
-    """The technologies used together carrying the most code: the best set of three (one at least not a
-    language), then everything all the projects behind it share. Returns (stack, code, projects using it)."""
+    """The technologies used together with the most of the user's commits behind them (code breaks ties): the
+    best set of three (one at least not a language, and a database whenever a project uses one), then everything
+    all the projects behind it share.
+    Returns (stack, names of the projects behind it)."""
     best = None
-    for techs, _ in projects.values():
+    with_database = any(p["techs"] & DATABASES for p in projects.values())
+    for project in projects.values():
+        techs = project["techs"]
+        if with_database and not techs & DATABASES:
+            continue
         for size in (3, 2):
             trios = [set(c) for c in itertools.combinations(sorted(techs), size)
-                     if any(CATALOG[t][1] != "language" for t in c)]
+                     if any(CATALOG[t][1] != "language" for t in c) and (not with_database or set(c) & DATABASES)]
             if trios:
                 break
         for trio in trios:
-            behind = [(t, code) for t, code in projects.values() if trio <= t]
-            code = sum(c for _, c in behind)
-            key = (code, len(trio), sorted(trio))
+            behind = [k for k, p in projects.items() if trio <= p["techs"]]
+            key = (sum(projects[k]["commits"] for k in behind), sum(projects[k]["code"] for k in behind),
+                   len(trio), sorted(trio))
             if best is None or key > best[0]:
-                best = (key, trio, behind)
+                best = (key, behind)
     if best is None:
-        return [], 0, 0
-    _, trio, behind = best
-    shared = set.intersection(*(t for t, _ in behind))
-    return sorted(shared, key=order), sum(c for _, c in behind), len(behind)
+        return [], []
+    behind = best[1]
+    shared = set.intersection(*(projects[k]["techs"] for k in behind))
+    return sorted(shared, key=order), behind
+
+
+def top_stacks(projects, count=TOP):
+    """The stacks used most, each from projects the ones before it did not take."""
+    left, stacks = dict(projects), []
+    while left and len(stacks) < count:
+        stack, behind = best_stack(left)
+        if not stack:
+            break
+        stacks.append({"techs": stack, "projects": len(behind),
+                       "commits": sum(left[k]["commits"] for k in behind),
+                       "code": sum(left[k]["code"] for k in behind)})
+        for k in behind:
+            del left[k]
+    # A round may have needed a database the projects left after it did not have: the card ranks by commits.
+    return sorted(stacks, key=lambda st: (st["commits"], st["code"]), reverse=True)
 
 
 def order(tech):
@@ -283,9 +331,9 @@ def logo(tech, x, y, size, icons):
     icon = icons.get(CATALOG[tech][2])
     if icon is None:  # no logo kept for it: its initials in a ring, still not broken
         initials = escape(re.sub(r"[^A-Za-z0-9#+]", "", CATALOG[tech][0])[:2])
-        return (f'<rect x="{x + 1}" y="{y + 1}" width="{size - 2}" height="{size - 2}" rx="8" fill="none" '
-                f'stroke="#C2304F" stroke-width="2"/><text x="{x + size / 2}" y="{y + size / 2 + 6}" '
-                f'text-anchor="middle" class="initials">{initials}</text>')
+        return (f'<rect x="{x + 1}" y="{y + 1}" width="{size - 2}" height="{size - 2}" rx="6" fill="none" '
+                f'stroke="#C2304F" stroke-width="2"/><text x="{x + size / 2}" y="{y + size * 0.64:.1f}" '
+                f'text-anchor="middle" class="initials" font-size="{size * 0.4:.0f}">{initials}</text>')
     if "svg" in icon:  # a logo in its own colours, kept whole
         return (f'<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="{icon["viewBox"]}">'
                 f'{icon["svg"]}</svg>')
@@ -294,44 +342,59 @@ def logo(tech, x, y, size, icons):
             f'<path fill="#{color}" d="{icon["path"]}"/></svg>')
 
 
-def render(stack, code, used_by, icons, today):
-    """The card, in the colours of the profile's language cards."""
-    width, height, columns = 400, 346, 3
-    shown = stack[:MOST_SHOWN]
-    rows = max(1, -(-len(shown) // columns))
-    # Fewer logos are drawn bigger, and the grid sits in the middle of the space under the title.
-    size, cell = {1: (64, 124), 2: (52, 120)}.get(rows, (46, 116))
-    row_height = size + 36
-    area_top, area_bottom = 58, height - 40
-    top = area_top + (area_bottom - area_top - (rows * row_height - 8)) / 2
+def text_width(text, size):
+    """About how wide a line of Segoe UI is: narrow, wide and ordinary letters."""
+    narrow, wide = set("iljtfrI.,:;'|!() ·"), set("mwMWOQGDHNCU@")
+    return size * sum(0.32 if c in narrow else 0.7 if c in wide or c.isupper() else 0.56 for c in text)
+
+
+def fitted(text, width):
+    """The text and a font size it fits in: 12 px, else 11, else cut with an ellipsis."""
+    for size in (12, 11):
+        if text_width(text, size) <= width:
+            return text, size
+    while text and text_width(text + "…", 11) > width:
+        text = text[:-1]
+    return text.rstrip(" ·,") + "…", 11
+
+
+def render(stacks, icons, today):
+    """The card, in the colours of the profile's language cards: one row per stack, with its rank, its logos,
+    their names, and how many projects and commits it has."""
+    width, height, row_height, size, gap = 400, 346, 92, 30, 10
     parts = []
-    for i, tech in enumerate(shown):
-        row, col = divmod(i, columns)
-        in_row = min(columns, len(shown) - row * columns)
-        cx = width / 2 + (col - (in_row - 1) / 2) * cell
-        y = top + row * row_height
-        parts.append(logo(tech, cx - size / 2, y, size, icons))
-        parts.append(f'<text x="{cx}" y="{y + size + 18}" text-anchor="middle" class="name">'
-                     f'{escape(CATALOG[tech][0])}</text>')
-    if not shown:
+    for rank, stack in enumerate(stacks, 1):
+        top = 54 + (rank - 1) * row_height
+        parts.append(f'<circle cx="37" cy="{top + 15}" r="12" fill="none" stroke="#8C1D33"/>'
+                     f'<text x="37" y="{top + 20}" text-anchor="middle" class="rank">{rank}</text>')
+        for i, tech in enumerate(stack["techs"][:MOST_SHOWN]):
+            parts.append(logo(tech, 62 + i * (size + gap), top, size, icons))
+        names, font = fitted(" · ".join(CATALOG[t][0] for t in stack["techs"]), width - 62 - 25)
+        parts.append(f'<text x="62" y="{top + 50}" class="name" font-size="{font}">{escape(names)}</text>')
+        projects = f"{stack['projects']} project{'s' if stack['projects'] != 1 else ''}"
+        commits = f"{stack['commits']:,} commit{'s' if stack['commits'] != 1 else ''}"
+        parts.append(f'<text x="62" y="{top + 67}" class="note">{projects} · {commits}</text>')
+        if rank < len(stacks):
+            parts.append(f'<line x1="25" x2="{width - 25}" y1="{top + 81}" y2="{top + 81}" stroke="#26282E"/>')
+    if not stacks:
         parts.append(f'<text x="{width / 2}" y="{height / 2}" text-anchor="middle" class="name">'
                      'No stack found yet</text>')
-    mb = code / 1_000_000
-    note = (f"Used together in {used_by} project{'s' if used_by != 1 else ''} · {mb:.1f} MB of code · "
-            f"{today:%d %b %Y}")
+    summary = "; ".join(", ".join(CATALOG[t][0] for t in st["techs"]) for st in stacks) or "none"
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">
-<title id="title">Most used stack</title>
-<desc id="desc">{escape(", ".join(CATALOG[t][0] for t in stack) or "none")}</desc>
+<title id="title">Most used stacks</title>
+<desc id="desc">{escape(summary)}</desc>
 <style>
 .header {{ font: 600 18px 'Segoe UI', Ubuntu, Sans-Serif; fill: #C2304F; }}
+.rank {{ font: 700 13px 'Segoe UI', Ubuntu, Sans-Serif; fill: #C2304F; }}
 .name {{ font: 400 12px 'Segoe UI', Ubuntu, Sans-Serif; fill: #E6EBF0; }}
-.initials {{ font: 700 17px 'Segoe UI', Ubuntu, Sans-Serif; fill: #E6EBF0; }}
+.initials {{ font: 700 12px 'Segoe UI', Ubuntu, Sans-Serif; fill: #E6EBF0; }}
 .note {{ font: 400 11px 'Segoe UI', Ubuntu, Sans-Serif; fill: #9198A1; }}
+.date {{ font: 400 10px 'Segoe UI', Ubuntu, Sans-Serif; fill: #6E7681; }}
 </style>
 <rect x="0.5" y="0.5" rx="4.5" width="{width - 1}" height="{height - 1}" fill="#111214" stroke="#8C1D33"/>
-<text x="25" y="35" class="header">Most used stack</text>
+<text x="25" y="35" class="header">Most used stacks</text>
+<text x="{width - 25}" y="34" text-anchor="end" class="date">{today:%d %b %Y}</text>
 {chr(10).join(parts)}
-<text x="25" y="{height - 18}" class="note">{escape(note)}</text>
 </svg>
 """
 
@@ -359,26 +422,34 @@ def main():
         if not code:
             continue
         techs = technologies(repo)
+        target = (repo.get("defaultBranchRef") or {}).get("target") or {}
+        commits = (target.get("history") or {}).get("totalCount", 0)
         name = repo["nameWithOwner"].split("/", 1)[1].lower()
-        known, before = by_name.get(name, (set(), 0))
-        by_name[name] = (known | techs, max(before, code))
+        known = by_name.get(name, {"techs": set(), "code": 0, "commits": 0})
+        by_name[name] = {"techs": known["techs"] | techs, "code": max(known["code"], code),
+                         "commits": max(known["commits"], commits)}
         if verbose:
-            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} ({code / 1e6:.2f} MB)")
+            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} "
+                  f"({code / 1e6:.2f} MB, {commits} commits)")
     projects = {}
-    for name, (techs, code) in by_name.items():
-        known, before = projects.get(project_of(name), (set(), 0))
-        projects[project_of(name)] = (known | techs, before + code)
-    projects = {k: v for k, v in projects.items() if v[0]}
-    stack, code, used_by = best_stack(projects)
+    for name, repo in by_name.items():
+        known = projects.get(project_of(name), {"techs": set(), "code": 0, "commits": 0})
+        projects[project_of(name)] = {"techs": known["techs"] | repo["techs"], "code": known["code"] + repo["code"],
+                                      "commits": known["commits"] + repo["commits"]}
+    # Only projects with the user's own commits: an organization repository only others work on is not their stack.
+    projects = {k: v for k, v in projects.items() if v["techs"] and v["commits"]}
+    stacks = top_stacks(projects)
     print(f"{len(repos)} repositories read, {len(recent)} pushed to in the last {STACK_DAYS} days, "
-          f"{len(projects)} projects with a known technology.")
-    print(f"Most used stack: {', '.join(CATALOG[t][0] for t in stack) or 'none'} "
-          f"({used_by} projects, {code / 1e6:.1f} MB)")
+          f"{len(projects)} projects with a known technology and the user's commits.")
+    for rank, stack in enumerate(stacks, 1):
+        print(f"{rank}. {', '.join(CATALOG[t][0] for t in stack['techs'])} ({stack['projects']} projects, "
+              f"{stack['commits']} commits, {stack['code'] / 1e6:.1f} MB)")
     out.mkdir(parents=True, exist_ok=True)
     today = datetime.now(timezone.utc)
-    (out / "stack.svg").write_text(render(stack, code, used_by, icons, today), encoding="utf-8")
+    (out / "stack.svg").write_text(render(stacks, icons, today), encoding="utf-8")
     (out / "stack.json").write_text(json.dumps({
-        "stack": [CATALOG[t][0] for t in stack], "projects": used_by, "code_bytes": code,
+        "stacks": [{"stack": [CATALOG[t][0] for t in st["techs"]], "projects": st["projects"],
+                    "commits": st["commits"], "code_bytes": st["code"]} for st in stacks],
         "updated": today.strftime("%Y-%m-%d")}, indent=1), encoding="utf-8")
 
 
