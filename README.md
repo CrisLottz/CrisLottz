@@ -126,6 +126,7 @@ I specialize in helping companies improve efficiency. I'm passionate about optim
 #### Most used languages
 
 <p>
+  <img align="right" width="400" src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/stack/stack.svg" alt="The stack CrisLottz uses most: the technologies used together in the projects with the most code" />
   <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&custom_title=Personal%20projects" alt="Most used languages in CrisLottz's personal projects" />
 </p>
 <p>
