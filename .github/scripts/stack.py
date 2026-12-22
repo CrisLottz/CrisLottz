@@ -337,8 +337,11 @@ def render(stack, code, used_by, icons, today):
 
 
 def main():
-    if len(sys.argv) < 2 or not os.environ.get("GITHUB_TOKEN"):
+    if len(sys.argv) < 2:
         raise SystemExit("usage: GITHUB_TOKEN=... python stack.py <out_dir> [--verbose]")
+    if not os.environ.get("GITHUB_TOKEN", "").strip():
+        raise SystemExit("No token: the STACK_TOKEN secret is missing or empty (it needs a classic token with "
+                         "repo and read:org). Nothing was published.")
     out, verbose = Path(sys.argv[1]), "--verbose" in sys.argv
     icons = json.loads((Path(__file__).with_name("stack_icons.json")).read_text(encoding="utf-8"))
     repos = repositories()
