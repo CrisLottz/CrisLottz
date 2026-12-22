@@ -6,9 +6,13 @@ with Mon, Wed and Fri, month labels on top), the same header, box and "Less ... 
 greys for text, borders and empty days. Only the four green levels become wine red.
 
 Usage: GITHUB_TOKEN=... python contributions.py <user> <out_dir> [--palette github]
-Writes contributions-dark.svg and contributions-light.svg; --palette github keeps GitHub's greens, to compare."""
+Writes contributions-dark.svg and contributions-light.svg; --palette github keeps GitHub's greens, to compare.
+Both have the CRT look of the profile's other images (crt.py), half as strong on the light one: a full CRT layer
+turns its pale days grey."""
 import json, os, sys, urllib.request
 from html import escape
+
+import crt
 
 QUERY = """query($login: String!) { user(login: $login) { contributionsCollection { contributionCalendar {
   totalContributions
@@ -17,6 +21,8 @@ QUERY = """query($login: String!) { user(login: $login) { contributionsCollectio
 } } } }"""
 
 LEVELS = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"]
+
+CRT_STRENGTH = {"dark": 1.0, "light": 0.5}
 
 # GitHub's Primer colours for the calendar, text and box; level 0 is the empty day
 THEMES = {
@@ -84,8 +90,8 @@ def svg(cal, theme, palette):
         o.append(f'<rect x="{x + 0.5:.1f}" y="{foot - 9.5}" width="9" height="9" rx="2" fill="{colors[lv]}" stroke="{t["cell_border"]}"/>')
         x -= CELL + 4
     o.append(f'<text x="{x + CELL}" y="{foot}" font-size="12" fill="{t["muted"]}" text-anchor="end">Less</text>')
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
-            f'font-family="{FONT}">{"".join(o)}</svg>\n')
+    return crt.apply(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
+                     f'font-family="{FONT}">{"".join(o)}</svg>\n', CRT_STRENGTH[theme])
 
 
 if __name__ == "__main__":

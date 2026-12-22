@@ -1,0 +1,54 @@
+# Copies the profile's third-party images, the technology badges (shields.io) and the streak card, with the CRT
+# look of its other cards (.github/scripts/crt_mirror.py), and publishes them to the `crt` branch, which the README
+# reads. Free: it downloads public images and uses only the repository's GITHUB_TOKEN to publish.
+name: CRT copies
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # every hour: the streak changes during the day; badges are downloaded only when they change
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &crt-files
+      - README.md
+      - .github/scripts/crt.py
+      - .github/scripts/crt_mirror.py
+      - .github/scripts/crt_sources.json
+      - .github/workflows/crt_mirror.yml
+  # A pull request that changes them downloads every image as a check, and publishes nothing.
+  pull_request:
+    paths: *crt-files
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crt-copies
+  cancel-in-progress: true
+
+jobs:
+  copies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # The last copies stay when a download fails, and badges whose address didn't change aren't downloaded again.
+      - name: Start from the last copies
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p dist
+          if git fetch --depth 1 origin crt; then git archive FETCH_HEAD | tar -x -C dist; fi
+
+      - name: Copy the images with the CRT look
+        run: python3 .github/scripts/crt_mirror.py dist
+
+      - name: Publish to the crt branch
+        if: github.event_name != 'pull_request'
+        uses: crazy-max/ghaction-github-pages@v5
+        with:
+          target_branch: crt
+          build_dir: dist
+          jekyll: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
