@@ -136,7 +136,11 @@ I specialize in helping companies improve efficiency. I'm passionate about optim
   <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&affiliations=organization_member&custom_title=Organization%20projects&crt=true" alt="Most used languages in the projects of the organizations CrisLottz works with" />
 </p>
 <p>
-  <img src="https://github-profile-trophy-psi-sandy.vercel.app/?username=CrisLottz&theme=crislottz&no-frame=true&margin-w=4&cache_bust=4&crt=true" alt="GitHub Trophies" />
+  <!-- On phones the row of trophies shrinks until it can't be read: there they come 3 per row -->
+  <picture>
+    <source media="(max-width: 700px)" srcset="https://github-profile-trophy-psi-sandy.vercel.app/?username=CrisLottz&theme=crislottz&no-frame=true&margin-w=4&cache_bust=4&crt=true&column=3&row=5" />
+    <img src="https://github-profile-trophy-psi-sandy.vercel.app/?username=CrisLottz&theme=crislottz&no-frame=true&margin-w=4&cache_bust=4&crt=true" alt="GitHub Trophies" />
+  </picture>
 </p>
 
 ---
