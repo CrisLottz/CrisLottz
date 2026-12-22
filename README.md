@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/crislottz_sello_negro.png" alt="CrisLottz seal" width="300" />
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/CrisLottz/CrisLottz/main/assets/crislottz_sello_negro.png" />
+    <img src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/main/assets/crislottz_sello_moneda.svg" alt="CrisLottz seal, spinning like a coin" width="320" />
+  </picture>
 </p>
 
 ### Hi, I'm Cristopher Eugarrios Lottz   
