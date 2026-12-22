@@ -13,10 +13,13 @@ stack. The script takes the three technologies (at least one of them not a langu
 them together, then adds every technology all of those projects also share: the whole stack they have in common. A
 project counts for a stack only if the stack names its backend framework and its database, and a stack with more
 technologies that keeps at least 90 % of those commits wins over a broader one. Those projects are then set aside and the next stack is found among
-the rest, so the three stacks never share a project. Databases are read from dependencies, compose files, .env
-examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings. The card shows each stack's logos, how many
-projects use it, and the user's own commits on their default branches. A project the user has no commit in (an
-organization repository only others work on) is not their stack and does not count.
+the rest, so the three stacks never share a project. Only a stack that names a database makes the card: projects
+that share no database (a static site, a front end whose data sits behind an API in another repository) are not a
+whole stack, however many commits they have, and the card shows fewer rows rather than one of them. Databases are
+read from dependencies, compose files, .env examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings.
+The card shows each stack's logos, how many projects use it, and the user's own commits on their default branches.
+A project the user has no commit in (an organization repository only others work on) is not their stack and does
+not count.
 
 The Actions log of a public repository is public: without --verbose it prints no repository names, only counts
 and the stack. It never writes repository names to its output either.
@@ -41,7 +44,8 @@ SKIP_DIRS = ("node_modules/", "vendor/", ".venv/", "venv/", "dist/", "build/", "
 PART_SUFFIXES = ("-headless-api", "-web-client", "-webclient", "-frontend", "-backend", "-client", "-server",
                  "-api", "-web", "-app", "-mobile", "-admin", "-ui")
 
-# id: (name, kind, logo). Kinds order the card: languages, then frameworks, data, databases and infrastructure.
+# id: (name, kind, logo). Kinds order the card: languages, then frameworks, databases, data and infrastructure.
+# Databases come before data libraries so a long row still shows its database when its names are cut.
 CATALOG = {
     "typescript": ("TypeScript", "language", "typescript"), "javascript": ("JavaScript", "language", "javascript"),
     "python": ("Python", "language", "python"), "php": ("PHP", "language", "php"), "rust": ("Rust", "language", "rust"),
@@ -80,7 +84,7 @@ CATALOG = {
     "terraform": ("Terraform", "infra", "terraform"), "cloudflare": ("Cloudflare Workers", "infra", "cloudflareworkers"),
     "vercel": ("Vercel", "infra", "vercel"), "netlify": ("Netlify", "infra", "netlify"),
 }
-KIND_ORDER = ["language", "frontend", "app", "backend", "data", "database", "infra"]
+KIND_ORDER = ["language", "frontend", "app", "backend", "database", "data", "infra"]
 
 LANGUAGES = {"TypeScript": "typescript", "JavaScript": "javascript", "Python": "python", "PHP": "php",
              "Rust": "rust", "Go": "go", "C#": "csharp", "Java": "java", "Kotlin": "kotlin", "Dart": "dart",
@@ -312,8 +316,9 @@ def candidates(projects):
 def best_stack(projects):
     """The stack with the most of the user's commits behind it (code breaks ties), or a more specific one: a stack
     that adds technologies and keeps nearly all of those commits says more (Django rather than plain Python when
-    the only other project behind the broad one is a small Flask app). Returns (stack, its projects)."""
-    found = candidates(projects)
+    the only other project behind the broad one is a small Flask app). Only a stack that names a database counts.
+    Returns (stack, its projects)."""
+    found = {behind: item for behind, item in candidates(projects).items() if item[0] & DATABASES}
     if not found:
         return [], []
 
@@ -348,9 +353,14 @@ def order(tech):
     return (KIND_ORDER.index(CATALOG[tech][1]), CATALOG[tech][0].lower())
 
 
-def luminance(hex_color):
-    r, g, b = (int(hex_color[i:i + 2], 16) / 255 for i in (0, 2, 4))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+def contrast(hex_color, background="111214"):
+    """WCAG contrast ratio of a colour against the card's background (1 to 21)."""
+    def luminance(color):
+        channels = (int(color[i:i + 2], 16) / 255 for i in (0, 2, 4))
+        r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    light, dark = sorted((luminance(hex_color), luminance(background)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
 
 
 def logo(tech, x, y, size, icons):
@@ -364,7 +374,8 @@ def logo(tech, x, y, size, icons):
     if "svg" in icon:  # a logo in its own colours, kept whole
         return (f'<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="{icon["viewBox"]}">'
                 f'{icon["svg"]}</svg>')
-    color = icon["hex"] if luminance(icon["hex"]) > 0.18 else "E6EBF0"  # black logos on the dark card
+    # A logo too dark to read on the card (under WCAG's 3:1 for graphics, like SQLite's navy) is drawn light.
+    color = icon["hex"] if contrast(icon["hex"]) >= 3 else "E6EBF0"
     return (f'<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="0 0 24 24">'
             f'<path fill="#{color}" d="{icon["path"]}"/></svg>')
 
@@ -382,15 +393,18 @@ SHORT_NAMES = {"typescript": "TS", "javascript": "JS", "tailwind": "Tailwind", "
 
 
 def fitted(techs, width):
-    """The names of a stack and a font size they fit in: 12 px, else 11, else shorter names, else cut."""
+    """The names of a stack and a font size they fit in: 12 px, else 11, else shorter names, else as many whole
+    names as fit and how many are left ("+2"), never a name cut in half."""
     full = " · ".join(CATALOG[t][0] for t in techs)
     for size in (12, 11):
         if text_width(full, size) <= width:
             return full, size
-    text = " · ".join(SHORT_NAMES.get(t, CATALOG[t][0]) for t in techs)
-    while text_width(text + ("" if text.count("·") + 1 == len(techs) else "…"), 11) > width:
-        text = text[:-1]
-    return (text if text.count("·") + 1 == len(techs) and not text.endswith(" ") else text.rstrip(" ·,") + "…"), 11
+    names = [SHORT_NAMES.get(t, CATALOG[t][0]) for t in techs]
+    for shown in range(len(names), 0, -1):
+        text = " · ".join(names[:shown]) + (f" +{len(names) - shown}" if shown < len(names) else "")
+        if text_width(text, 11) <= width:
+            return text, 11
+    return text, 11  # not even the first name fits: it and the count, overflowing a little
 
 
 def render(stacks, icons, today):
