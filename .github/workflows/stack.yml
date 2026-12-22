@@ -14,6 +14,7 @@ on:
     paths: &stack-files
       - .github/scripts/stack.py
       - .github/scripts/stack_icons.json
+      - .github/scripts/crt.py
       - .github/workflows/stack.yml
   # A pull request that changes it runs it as a check, and publishes nothing (a fork's gets no token).
   pull_request:
