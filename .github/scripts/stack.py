@@ -9,9 +9,10 @@ web client and its API are; a repository kept under two owners (a copy in an org
 
 A stack is a set of technologies used together in one project; its weight is the user's own commits in the
 projects that use all of it (their code breaks ties). Technologies that are each the most used of their kind, but never in the same project, are not a
-stack. The script takes the three technologies (at least one of them not a language, and a database whenever any
-project uses one) with the most commits behind them together, then adds every technology all of those projects also
-share: the whole stack they have in common. Those projects are then set aside and the next stack is found among
+stack. The script takes the three technologies (at least one of them not a language) with the most commits behind
+them together, then adds every technology all of those projects also share: the whole stack they have in common. A
+project counts for a stack only if the stack names its backend framework and its database, and a stack with more
+technologies that keeps at least 90 % of those commits wins over a broader one. Those projects are then set aside and the next stack is found among
 the rest, so the three stacks never share a project. Databases are read from dependencies, compose files, .env
 examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings. The card shows each stack's logos, how many
 projects use it, and the user's own commits on their default branches. A project the user has no commit in (an
@@ -30,6 +31,7 @@ from pathlib import Path
 STACK_DAYS = 365          # repositories pushed to within this many days count
 LANGUAGE_SHARE = 0.15     # a language counts in a project when it is at least this share of its code
 TOP = 3                   # stacks on the card
+SPECIFIC_SHARE = 0.9      # a stack with more technologies wins if it keeps this share of the commits
 MOST_SHOWN = 8            # logos in a stack's row
 MANIFESTS_PER_REPO = 30
 SKIP_DIRS = ("node_modules/", "vendor/", ".venv/", "venv/", "dist/", "build/", "site-packages/", "__pycache__/",
@@ -111,6 +113,9 @@ MANIFEST_NAMES = {"package.json", "pyproject.toml", "Pipfile", "composer.json", 
                   "pom.xml", "build.gradle", "build.gradle.kts", ".env.example", ".env.sample", ".env.template",
                   ".env.dist", "schema.prisma", "settings.py"}
 DATABASES = {t for t, (_, kind, _) in CATALOG.items() if kind == "database"}
+# The server side of a stack: a project counts for a stack only if the stack names its backend framework and its
+# database (a Flask app and a Laravel app are not one stack because both use React).
+SERVER_SIDE = [{t for t, (_, kind, _) in CATALOG.items() if kind == k} for k in ("backend", "database")]
 # The scheme of a connection URL, or Laravel's DB_CONNECTION, to the database it names.
 DB_SCHEMES = {"postgres": "postgres", "postgresql": "postgres", "pgsql": "postgres", "mysql": "mysql",
               "mariadb": "mariadb", "sqlite": "sqlite", "sqlite3": "sqlite", "mongodb": "mongodb", "redis": "redis",
@@ -219,7 +224,7 @@ def from_manifest(name, text):
                 if dep in NPM:
                     found.add(NPM[dep])
     elif name.startswith("requirements") or name in ("pyproject.toml", "Pipfile"):
-        for token in re.findall(r"(?im)(?:^|[\"'])\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)\s*(?=\[|[<>=!~;\"']|\s*$|\s*=)",
+        for token in re.findall(r"(?im)(?:^|[\"'])\s*([A-Za-z0-9][A-Za-z0-9_.\-]*)\s*(?=[\[(<>=!~;\"']|$)",
                                 text):
             tech = PYPI.get(token.lower().replace("_", "-"))
             if tech:
@@ -257,6 +262,8 @@ def from_manifest(name, text):
             if provider in DB_SCHEMES:
                 found.add(DB_SCHEMES[provider])
     elif name == "settings.py":
+        if "INSTALLED_APPS" in text and "django" in text:
+            found.add("django")
         for engine in re.findall(r"django\.db\.backends\.([a-z0-9]+)", text):
             if engine in DB_SCHEMES:
                 found.add(DB_SCHEMES[engine])
@@ -272,33 +279,51 @@ def project_of(name):
     return name
 
 
-def best_stack(projects):
-    """The technologies used together with the most of the user's commits behind them (code breaks ties): the
-    best set of three (one at least not a language, and a database whenever a project uses one), then everything
-    all the projects behind it share.
-    Returns (stack, names of the projects behind it)."""
-    best = None
-    with_database = any(p["techs"] & DATABASES for p in projects.values())
+def candidates(projects):
+    """Every stack the projects make. For each set of three technologies of a project (two when it has only two,
+    one at least not a language), the projects that use all of it; the stack is everything those projects share.
+    A project counts only if the stack names its backend framework and its database: when the projects share none,
+    the ones that use them are left out and the stack is what the rest share. Returns {projects: (stack, commits,
+    code)}."""
+    found = {}
     for project in projects.values():
         techs = project["techs"]
-        if with_database and not techs & DATABASES:
-            continue
         for size in (3, 2):
-            trios = [set(c) for c in itertools.combinations(sorted(techs), size)
-                     if any(CATALOG[t][1] != "language" for t in c) and (not with_database or set(c) & DATABASES)]
-            if trios:
+            sets = [frozenset(c) for c in itertools.combinations(sorted(techs), size)
+                    if any(CATALOG[t][1] != "language" for t in c)]
+            if sets:
                 break
-        for trio in trios:
+        for trio in sets:
             behind = [k for k, p in projects.items() if trio <= p["techs"]]
-            key = (sum(projects[k]["commits"] for k in behind), sum(projects[k]["code"] for k in behind),
-                   len(trio), sorted(trio))
-            if best is None or key > best[0]:
-                best = (key, behind)
-    if best is None:
+            for side in SERVER_SIDE:
+                if behind and not set.intersection(*(projects[k]["techs"] for k in behind)) & side:
+                    behind = [k for k in behind if not projects[k]["techs"] & side]
+            behind = frozenset(behind)
+            if not behind or behind in found:
+                continue
+            shared = frozenset.intersection(*(frozenset(projects[k]["techs"]) for k in behind))
+            found[behind] = (shared, sum(projects[k]["commits"] for k in behind),
+                             sum(projects[k]["code"] for k in behind))
+    return found
+
+
+def best_stack(projects):
+    """The stack with the most of the user's commits behind it (code breaks ties), or a more specific one: a stack
+    that adds technologies and keeps nearly all of those commits says more (Django rather than plain Python when
+    the only other project behind the broad one is a small Flask app). Returns (stack, its projects)."""
+    found = candidates(projects)
+    if not found:
         return [], []
-    behind = best[1]
-    shared = set.intersection(*(projects[k]["techs"] for k in behind))
-    return sorted(shared, key=order), behind
+
+    def weight(item):
+        stack, commits, code = item[1]
+        return commits, code, len(stack), sorted(stack)
+
+    behind, (shared, commits, _) = max(found.items(), key=weight)
+    closer = [item for item in found.items() if item[1][0] > shared and item[1][1] >= SPECIFIC_SHARE * commits]
+    if closer:
+        behind, (shared, _, _) = max(closer, key=weight)
+    return sorted(shared, key=order), sorted(behind)
 
 
 def top_stacks(projects, count=TOP):
@@ -348,14 +373,22 @@ def text_width(text, size):
     return size * sum(0.32 if c in narrow else 0.7 if c in wide or c.isupper() else 0.56 for c in text)
 
 
-def fitted(text, width):
-    """The text and a font size it fits in: 12 px, else 11, else cut with an ellipsis."""
+# Shorter names for a stack whose line of names does not fit.
+SHORT_NAMES = {"typescript": "TS", "javascript": "JS", "tailwind": "Tailwind", "postgres": "Postgres",
+               "cloudflare": "Workers", "telegram": "Telegram", "reactnative": "RN", "tensorflow": "TF",
+               "node": "Node", "nextjs": "Next"}
+
+
+def fitted(techs, width):
+    """The names of a stack and a font size they fit in: 12 px, else 11, else shorter names, else cut."""
+    full = " · ".join(CATALOG[t][0] for t in techs)
     for size in (12, 11):
-        if text_width(text, size) <= width:
-            return text, size
-    while text and text_width(text + "…", 11) > width:
+        if text_width(full, size) <= width:
+            return full, size
+    text = " · ".join(SHORT_NAMES.get(t, CATALOG[t][0]) for t in techs)
+    while text_width(text + ("" if text.count("·") + 1 == len(techs) else "…"), 11) > width:
         text = text[:-1]
-    return text.rstrip(" ·,") + "…", 11
+    return (text if text.count("·") + 1 == len(techs) and not text.endswith(" ") else text.rstrip(" ·,") + "…"), 11
 
 
 def render(stacks, icons, today):
@@ -369,7 +402,7 @@ def render(stacks, icons, today):
                      f'<text x="37" y="{top + 20}" text-anchor="middle" class="rank">{rank}</text>')
         for i, tech in enumerate(stack["techs"][:MOST_SHOWN]):
             parts.append(logo(tech, 62 + i * (size + gap), top, size, icons))
-        names, font = fitted(" · ".join(CATALOG[t][0] for t in stack["techs"]), width - 62 - 25)
+        names, font = fitted(stack["techs"], width - 62 - 25)
         parts.append(f'<text x="62" y="{top + 50}" class="name" font-size="{font}">{escape(names)}</text>')
         projects = f"{stack['projects']} project{'s' if stack['projects'] != 1 else ''}"
         commits = f"{stack['commits']:,} commit{'s' if stack['commits'] != 1 else ''}"
