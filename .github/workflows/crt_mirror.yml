@@ -1,4 +1,4 @@
-# Copies the profile's third-party images, the technology badges (shields.io) and the streak card, with the CRT
+# Copies the profile's third-party images, the badges (shields.io) and the streak card, with the CRT
 # look of its other cards (.github/scripts/crt_mirror.py), and publishes them to the `crt` branch, which the README
 # reads. Free: it downloads public images and uses only the repository's GITHUB_TOKEN to publish.
 name: CRT copies
