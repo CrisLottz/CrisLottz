@@ -120,20 +120,20 @@ I specialize in helping companies improve efficiency. I'm passionate about optim
 ### 📊 Stats
 
 <p>
-  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api?username=CrisLottz&show_icons=true&bg_color=111214&title_color=C2304F&text_color=E6EBF0&icon_color=C2304F&ring_color=C2304F&border_color=8C1D33&count_private=true&include_all_commits=true&cache_bust=2" alt="CrisLottz's GitHub Stats" />
+  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api?username=CrisLottz&show_icons=true&bg_color=111214&title_color=C2304F&text_color=E6EBF0&icon_color=C2304F&ring_color=C2304F&border_color=8C1D33&count_private=true&include_all_commits=true&cache_bust=2&crt=true" alt="CrisLottz's GitHub Stats" />
 </p>
 
 #### Most used languages
 
 <p>
   <img align="right" width="400" src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/stack/stack.svg" alt="The three stacks CrisLottz uses most: technologies used together in the same projects, with their projects and commits" />
-  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&custom_title=Personal%20projects" alt="Most used languages in CrisLottz's personal projects" />
+  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&custom_title=Personal%20projects&crt=true" alt="Most used languages in CrisLottz's personal projects" />
 </p>
 <p>
-  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&affiliations=organization_member&custom_title=Organization%20projects" alt="Most used languages in the projects of the organizations CrisLottz works with" />
+  <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&affiliations=organization_member&custom_title=Organization%20projects&crt=true" alt="Most used languages in the projects of the organizations CrisLottz works with" />
 </p>
 <p>
-  <img src="https://github-profile-trophy-psi-sandy.vercel.app/?username=CrisLottz&theme=crislottz&no-frame=true&margin-w=4&cache_bust=4" alt="GitHub Trophies" />
+  <img src="https://github-profile-trophy-psi-sandy.vercel.app/?username=CrisLottz&theme=crislottz&no-frame=true&margin-w=4&cache_bust=4&crt=true" alt="GitHub Trophies" />
 </p>
 
 ---
