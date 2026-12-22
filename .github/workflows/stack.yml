@@ -1,0 +1,50 @@
+# Finds the stack used most (.github/scripts/stack.py): the technologies used together in the same project that
+# carry the most code, across every repository the profile's owner works on, private and organization ones
+# included. Publishes stack.svg, with the logos drawn inside it, to the `stack` branch, which the README reads.
+# Free: a deterministic script, no model. It needs STACK_TOKEN, a classic token with `repo` and `read:org`, to
+# read private and organization repositories; GITHUB_TOKEN only sees this one. Its log names no repository.
+name: Most used stack
+
+on:
+  schedule:
+    - cron: "41 9 * * *"   # every day
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &stack-files
+      - .github/scripts/stack.py
+      - .github/scripts/stack_icons.json
+      - .github/workflows/stack.yml
+  # A pull request that changes it runs it as a check, and publishes nothing (a fork's gets no token).
+  pull_request:
+    paths: *stack-files
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stack
+  cancel-in-progress: true
+
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # When it fails (no token, GitHub down), nothing is published and the card from the day before stays.
+      - name: Find the stack
+        run: python3 .github/scripts/stack.py dist
+        env:
+          GITHUB_TOKEN: ${{ secrets.STACK_TOKEN }}
+
+      - name: Publish to the stack branch
+        if: github.event_name != 'pull_request'
+        uses: crazy-max/ghaction-github-pages@v5
+        with:
+          target_branch: stack
+          build_dir: dist
+          jekyll: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
