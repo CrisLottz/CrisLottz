@@ -11,10 +11,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
+    paths: &stack-files
       - .github/scripts/stack.py
       - .github/scripts/stack_icons.json
       - .github/workflows/stack.yml
+  # A pull request that changes it runs it as a check, and publishes nothing (a fork's gets no token).
+  pull_request:
+    paths: *stack-files
 
 permissions:
   contents: write
@@ -37,6 +40,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.STACK_TOKEN }}
 
       - name: Publish to the stack branch
+        if: github.event_name != 'pull_request'
         uses: crazy-max/ghaction-github-pages@v5
         with:
           target_branch: stack
