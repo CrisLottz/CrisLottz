@@ -130,7 +130,7 @@ I love optimizing workflows, both for the teams and clients I work with and in m
 #### Most used languages
 
 <p>
-  <img align="right" width="400" src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/stack/stack.svg" alt="The three stacks CrisLottz uses most: technologies used together in the same projects, with their projects and commits" />
+  <img align="right" width="400" src="https://raw.githubusercontent.com/CrisLottz/CrisLottz/stack/stack.svg" alt="The three stacks CrisLottz uses most: technologies used together in the same projects, with their projects and lines of code" />
   <img src="https://github-readme-stats-nine-zeta-50.vercel.app/api/top-langs/?username=CrisLottz&layout=compact&bg_color=111214&title_color=C2304F&text_color=E6EBF0&border_color=8C1D33&count_private=true&cache_bust=2&custom_title=Personal%20projects&crt=true" alt="Most used languages in CrisLottz's personal projects" />
 </p>
 <p>

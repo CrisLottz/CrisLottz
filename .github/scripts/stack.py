@@ -1,4 +1,4 @@
-"""The three stacks used most: technologies used together in the same projects, with the most commits behind them.
+"""The three stacks used most: technologies used together in the same projects, with the most lines of code behind them.
 
 It reads every repository the token's user can see as owner, organization member or collaborator (forks left
 out, and only those pushed to in the last STACK_DAYS days, so the card shows what is used now): their languages,
@@ -7,17 +7,18 @@ Cargo.toml, go.mod, *.csproj, pubspec.yaml, docker-compose, Dockerfile, ...). Ea
 it uses. Repositories whose names differ only by a part (-api, -web-client, -backend, ...) are one project, as a
 web client and its API are; a repository kept under two owners (a copy in an organization) counts once.
 
-A stack is a set of technologies used together in one project; its weight is the user's own commits in the
-projects that use all of it (their code breaks ties). Technologies that are each the most used of their kind, but never in the same project, are not a
-stack. The script takes the three technologies (at least one of them not a language) with the most commits behind
+A stack is a set of technologies used together in one project; its weight is the lines of code of the projects
+that use all of it: every non-blank line of their source files on the default branch, whoever wrote it. Dependencies,
+minified and generated files, data (JSON, YAML) and documentation are not code. Technologies that are each the most used of their kind, but never in the same project, are not a
+stack. The script takes the three technologies (at least one of them not a language) with the most lines behind
 them together, then adds every technology all of those projects also share: the whole stack they have in common. A
 project counts for a stack only if the stack names its backend framework and its database, and a stack with more
-technologies that keeps at least 90 % of those commits wins over a broader one. Those projects are then set aside and the next stack is found among
+technologies that keeps at least 90 % of those lines wins over a broader one. Those projects are then set aside and the next stack is found among
 the rest, so the three stacks never share a project. Only a stack that names a database makes the card: projects
 that share no database (a static site, a front end whose data sits behind an API in another repository) are not a
-whole stack, however many commits they have, and the card shows fewer rows rather than one of them. Databases are
+whole stack, however much code they have, and the card shows fewer rows rather than one of them. Databases are
 read from dependencies, compose files, .env examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings.
-The card shows each stack's logos, how many projects use it, and the user's own commits on their default branches.
+The card shows each stack's logos, how many projects use it, and their lines of code (34.5k).
 A project the user has no commit in (an organization repository only others work on) is not their stack and does
 not count.
 
@@ -25,8 +26,9 @@ The Actions log of a public repository is public: without --verbose it prints no
 and the stack. It never writes repository names to its output either.
 
 Usage: GITHUB_TOKEN=... python stack.py <out_dir> [--verbose]
-Writes stack.svg and stack.json (each stack, its projects, commits and code)."""
-import base64, itertools, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+Writes stack.svg and stack.json (each stack, its projects and lines of code)."""
+import base64, io, itertools, json, os, re, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
@@ -36,16 +38,24 @@ import crt
 STACK_DAYS = 365          # repositories pushed to within this many days count
 LANGUAGE_SHARE = 0.15     # a language counts in a project when it is at least this share of its code
 TOP = 3                   # stacks on the card
-SPECIFIC_SHARE = 0.9      # a stack with more technologies wins if it keeps this share of the commits
+SPECIFIC_SHARE = 0.9      # a stack with more technologies wins if it keeps this share of the lines
 MOST_SHOWN = 8            # logos in a stack's row
 MANIFESTS_PER_REPO = 30
+READERS = 6               # repositories read at the same time
 SKIP_DIRS = ("node_modules/", "vendor/", ".venv/", "venv/", "dist/", "build/", "site-packages/", "__pycache__/",
              "third_party/", ".next/", "bower_components/", "Pods/", "target/")
+# What counts as code: source files, not data (JSON, YAML), documentation or notebooks.
+CODE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".rs", ".go", ".cs", ".java", ".kt",
+                 ".kts", ".dart", ".swift", ".rb", ".c", ".h", ".cpp", ".hpp", ".cc", ".vue", ".svelte", ".astro",
+                 ".css", ".scss", ".sass", ".less", ".html", ".sql", ".sh", ".ps1", ".bat", ".tf", ".bicep")
+NOT_WRITTEN = re.compile(r"\.min\.|\.bundle\.|\.generated\.|\.g\.dart$|\.d\.ts$|_pb2\.py$")   # by its name
+GENERATED = re.compile(rb"@generated|auto-?generated|generated by|do not edit", re.I)          # by its first lines
+MINIFIED_LINE = 500       # a file whose lines are longer than this on average is minified
 PART_SUFFIXES = ("-headless-api", "-web-client", "-webclient", "-frontend", "-backend", "-client", "-server",
                  "-api", "-web", "-app", "-mobile", "-admin", "-ui")
 
-# id: (name, kind, logo). Kinds order the card: languages, then frameworks, databases, data and infrastructure.
-# Databases come before data libraries so a long row still shows its database when its names are cut.
+# id: (name, kind, logo). Kinds order the card: languages, front end, databases, back end, data and infrastructure.
+# Databases come before the back end so a long row still shows its database when its logos and names are cut.
 CATALOG = {
     "typescript": ("TypeScript", "language", "typescript"), "javascript": ("JavaScript", "language", "javascript"),
     "python": ("Python", "language", "python"), "php": ("PHP", "language", "php"), "rust": ("Rust", "language", "rust"),
@@ -84,7 +94,7 @@ CATALOG = {
     "terraform": ("Terraform", "infra", "terraform"), "cloudflare": ("Cloudflare Workers", "infra", "cloudflareworkers"),
     "vercel": ("Vercel", "infra", "vercel"), "netlify": ("Netlify", "infra", "netlify"),
 }
-KIND_ORDER = ["language", "frontend", "app", "backend", "database", "data", "infra"]
+KIND_ORDER = ["language", "frontend", "app", "database", "backend", "data", "infra"]
 
 LANGUAGES = {"TypeScript": "typescript", "JavaScript": "javascript", "Python": "python", "PHP": "php",
              "Rust": "rust", "Go": "go", "C#": "csharp", "Java": "java", "Kotlin": "kotlin", "Dart": "dart",
@@ -167,6 +177,38 @@ def repositories():
         if not repos["pageInfo"]["hasNextPage"]:
             return nodes
         cursor = repos["pageInfo"]["endCursor"]
+
+
+def lines_in(path, data):
+    """The non-blank lines of a source file; 0 for a file that is not code or that nobody wrote by hand."""
+    name = path.rsplit("/", 1)[-1].lower()
+    if (not name.endswith(CODE_SUFFIXES) or NOT_WRITTEN.search(name) or any(f"/{d}" in f"/{path}" for d in SKIP_DIRS)
+            or GENERATED.search(b"\n".join(data.split(b"\n", 5)[:5]))):
+        return 0
+    lines = [line for line in data.splitlines() if line.strip()]
+    return 0 if lines and len(data) / len(lines) > MINIFIED_LINE else len(lines)
+
+
+def lines_of_code(repo):
+    """The lines of code of a repository's default branch, counted in its tarball: the API only gives bytes."""
+    branch = urllib.parse.quote(repo["defaultBranchRef"]["name"])
+    raw = call(f"https://api.github.com/repos/{repo['nameWithOwner']}/tarball/{branch}", accept="application/vnd.github.raw")
+    if raw is None:  # counting it as 0 would publish a wrong ranking
+        raise SystemExit("A repository's code could not be downloaded. Nothing was published.")
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+        for member in tar:
+            path = member.name.partition("/")[2]  # without the tarball's own top folder
+            if member.isfile() and path.lower().endswith(CODE_SUFFIXES):
+                total += lines_in(path, tar.extractfile(member).read())
+    return total
+
+
+def short_number(n):
+    """34500 -> 34.5k, 1200000 -> 1.2M; under a thousand, as it is."""
+    if n < 1000:
+        return str(n)
+    return f"{n / 1000:.1f}k" if n < 999_950 else f"{n / 1e6:.1f}M"
 
 
 def is_manifest(path):
@@ -289,8 +331,7 @@ def candidates(projects):
     """Every stack the projects make. For each set of three technologies of a project (two when it has only two,
     one at least not a language), the projects that use all of it; the stack is everything those projects share.
     A project counts only if the stack names its backend framework and its database: when the projects share none,
-    the ones that use them are left out and the stack is what the rest share. Returns {projects: (stack, commits,
-    code)}."""
+    the ones that use them are left out and the stack is what the rest share. Returns {projects: (stack, lines)}."""
     found = {}
     for project in projects.values():
         techs = project["techs"]
@@ -308,14 +349,13 @@ def candidates(projects):
             if not behind or behind in found:
                 continue
             shared = frozenset.intersection(*(frozenset(projects[k]["techs"]) for k in behind))
-            found[behind] = (shared, sum(projects[k]["commits"] for k in behind),
-                             sum(projects[k]["code"] for k in behind))
+            found[behind] = (shared, sum(projects[k]["lines"] for k in behind))
     return found
 
 
 def best_stack(projects):
-    """The stack with the most of the user's commits behind it (code breaks ties), or a more specific one: a stack
-    that adds technologies and keeps nearly all of those commits says more (Django rather than plain Python when
+    """The stack with the most lines of code behind it, or a more specific one: a stack that adds technologies and
+    keeps nearly all of those lines says more (Django rather than plain Python when
     the only other project behind the broad one is a small Flask app). Only a stack that names a database counts.
     Returns (stack, its projects)."""
     found = {behind: item for behind, item in candidates(projects).items() if item[0] & DATABASES}
@@ -323,13 +363,13 @@ def best_stack(projects):
         return [], []
 
     def weight(item):
-        stack, commits, code = item[1]
-        return commits, code, len(stack), sorted(stack)
+        stack, lines = item[1]
+        return lines, len(stack), sorted(stack)
 
-    behind, (shared, commits, _) = max(found.items(), key=weight)
-    closer = [item for item in found.items() if item[1][0] > shared and item[1][1] >= SPECIFIC_SHARE * commits]
+    behind, (shared, lines) = max(found.items(), key=weight)
+    closer = [item for item in found.items() if item[1][0] > shared and item[1][1] >= SPECIFIC_SHARE * lines]
     if closer:
-        behind, (shared, _, _) = max(closer, key=weight)
+        behind, (shared, _) = max(closer, key=weight)
     return sorted(shared, key=order), sorted(behind)
 
 
@@ -341,12 +381,11 @@ def top_stacks(projects, count=TOP):
         if not stack:
             break
         stacks.append({"techs": stack, "projects": len(behind),
-                       "commits": sum(left[k]["commits"] for k in behind),
-                       "code": sum(left[k]["code"] for k in behind)})
+                       "lines": sum(left[k]["lines"] for k in behind)})
         for k in behind:
             del left[k]
-    # A round may have needed a database the projects left after it did not have: the card ranks by commits.
-    return sorted(stacks, key=lambda st: (st["commits"], st["code"]), reverse=True)
+    # A round may have needed a database the projects left after it did not have: the card ranks by lines.
+    return sorted(stacks, key=lambda st: st["lines"], reverse=True)
 
 
 def order(tech):
@@ -409,7 +448,7 @@ def fitted(techs, width):
 
 def render(stacks, icons, today):
     """The card, in the colours of the profile's language cards: one row per stack, with its rank, its logos,
-    their names, and how many projects and commits it has."""
+    their names, and how many projects and lines of code it has."""
     width, height, row_height, size, gap = 400, 346, 92, 30, 10
     parts = []
     for rank, stack in enumerate(stacks, 1):
@@ -421,8 +460,8 @@ def render(stacks, icons, today):
         names, font = fitted(stack["techs"], width - 62 - 25)
         parts.append(f'<text x="62" y="{top + 50}" class="name" font-size="{font}">{escape(names)}</text>')
         projects = f"{stack['projects']} project{'s' if stack['projects'] != 1 else ''}"
-        commits = f"{stack['commits']:,} commit{'s' if stack['commits'] != 1 else ''}"
-        parts.append(f'<text x="62" y="{top + 67}" class="note">{projects} · {commits}</text>')
+        lines = f"{short_number(stack['lines'])} lines of code"
+        parts.append(f'<text x="62" y="{top + 67}" class="note">{projects} · {lines}</text>')
         if rank < len(stacks):
             parts.append(f'<line x1="25" x2="{width - 25}" y1="{top + 81}" y2="{top + 81}" stroke="#26282E"/>')
     if not stacks:
@@ -466,25 +505,23 @@ def main():
     recent = [r for r in repos if r.get("pushedAt") and
               datetime.fromisoformat(r["pushedAt"].replace("Z", "+00:00")) >= since]
     # One repository under two owners (a copy kept in an organization) counts once: its biggest copy.
+    recent = [r for r in recent if r["languages"]["edges"] and r.get("defaultBranchRef")]
+    with ThreadPoolExecutor(READERS) as pool:
+        read = list(pool.map(lambda r: (r, technologies(r), lines_of_code(r)), recent))
     by_name = {}
-    for repo in recent:
-        code = sum(e["size"] for e in repo["languages"]["edges"])
-        if not code:
-            continue
-        techs = technologies(repo)
-        target = (repo.get("defaultBranchRef") or {}).get("target") or {}
+    for repo, techs, lines in read:
+        target = repo["defaultBranchRef"].get("target") or {}
         commits = (target.get("history") or {}).get("totalCount", 0)
         name = repo["nameWithOwner"].split("/", 1)[1].lower()
-        known = by_name.get(name, {"techs": set(), "code": 0, "commits": 0})
-        by_name[name] = {"techs": known["techs"] | techs, "code": max(known["code"], code),
+        known = by_name.get(name, {"techs": set(), "lines": 0, "commits": 0})
+        by_name[name] = {"techs": known["techs"] | techs, "lines": max(known["lines"], lines),
                          "commits": max(known["commits"], commits)}
         if verbose:
-            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} "
-                  f"({code / 1e6:.2f} MB, {commits} commits)")
+            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} ({lines:,} lines, {commits} commits)")
     projects = {}
     for name, repo in by_name.items():
-        known = projects.get(project_of(name), {"techs": set(), "code": 0, "commits": 0})
-        projects[project_of(name)] = {"techs": known["techs"] | repo["techs"], "code": known["code"] + repo["code"],
+        known = projects.get(project_of(name), {"techs": set(), "lines": 0, "commits": 0})
+        projects[project_of(name)] = {"techs": known["techs"] | repo["techs"], "lines": known["lines"] + repo["lines"],
                                       "commits": known["commits"] + repo["commits"]}
     # Only projects with the user's own commits: an organization repository only others work on is not their stack.
     projects = {k: v for k, v in projects.items() if v["techs"] and v["commits"]}
@@ -493,13 +530,13 @@ def main():
           f"{len(projects)} projects with a known technology and the user's commits.")
     for rank, stack in enumerate(stacks, 1):
         print(f"{rank}. {', '.join(CATALOG[t][0] for t in stack['techs'])} ({stack['projects']} projects, "
-              f"{stack['commits']} commits, {stack['code'] / 1e6:.1f} MB)")
+              f"{short_number(stack['lines'])} lines of code)")
     out.mkdir(parents=True, exist_ok=True)
     today = datetime.now(timezone.utc)
     (out / "stack.svg").write_text(render(stacks, icons, today), encoding="utf-8")
     (out / "stack.json").write_text(json.dumps({
         "stacks": [{"stack": [CATALOG[t][0] for t in st["techs"]], "projects": st["projects"],
-                    "commits": st["commits"], "code_bytes": st["code"]} for st in stacks],
+                    "lines_of_code": st["lines"]} for st in stacks],
         "updated": today.strftime("%Y-%m-%d")}, indent=1), encoding="utf-8")
 
 
