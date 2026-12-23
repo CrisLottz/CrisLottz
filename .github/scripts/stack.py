@@ -21,6 +21,11 @@ Databases are read from dependencies, compose files, .env examples (DB_CONNECTIO
 and Django settings. The engine a .env example names in DB_ENGINE is the one the project runs on: it replaces the
 drivers and defaults of other relational databases.
 The card shows each stack's logos, how many projects use it, and their lines of code (34.5k).
+
+A row names the main technologies, not every part: the ones with the most code first, the database always second,
+and none under TECH_LINES lines (an Express file that only starts the site, a Vite configuration). A language has the
+lines of its files; a library, those of the files that import it; a framework that wraps a whole front end (Astro,
+Next.js), all the front-end code of its repository. These overlap: a .tsx file counts for TypeScript, React and Astro.
 A project the user has no commit in (an organization repository only others work on) is not their stack and does
 not count.
 
@@ -30,6 +35,7 @@ and the stack. It never writes repository names to its output either.
 Usage: GITHUB_TOKEN=... python stack.py <out_dir> [--verbose]
 Writes stack.svg and stack.json (each stack, its projects and lines of code)."""
 import base64, io, itertools, json, os, re, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import escape
@@ -43,6 +49,7 @@ LANGUAGE_BYTES = 40_000   # ...or this much of it, however big the project is
 BIG_PROJECT = 25_000      # a project with this many lines makes the card without a database
 TOP = 3                   # stacks on the card
 SPECIFIC_SHARE = 0.9      # a stack with more technologies wins if it keeps this share of the lines
+TECH_LINES = 500          # a technology with fewer lines than this in a stack is not named (databases always are)
 MOST_SHOWN = 8            # logos in a stack's row
 MANIFESTS_PER_REPO = 30
 READERS = 6               # repositories read at the same time
@@ -58,8 +65,7 @@ MINIFIED_LINE = 500       # a file whose lines are longer than this on average i
 PART_SUFFIXES = ("-headless-api", "-web-client", "-webclient", "-frontend", "-backend", "-client", "-server",
                  "-api", "-web", "-app", "-mobile", "-admin", "-ui")
 
-# id: (name, kind, logo). Kinds order the card: languages, front end, databases, back end, data and infrastructure.
-# Databases come before the back end so a long row still shows its database when its logos and names are cut.
+# id: (name, kind, logo). The order of the kinds only breaks ties: a row goes by lines (main_technologies).
 CATALOG = {
     "typescript": ("TypeScript", "language", "typescript"), "javascript": ("JavaScript", "language", "javascript"),
     "python": ("Python", "language", "python"), "php": ("PHP", "language", "php"), "rust": ("Rust", "language", "rust"),
@@ -124,6 +130,29 @@ PYPI = {"fastapi": "fastapi", "django": "django", "flask": "flask", "sqlalchemy"
         "asyncpg": "postgres", "pymongo": "mongodb", "motor": "mongodb", "redis": "redis",
         "supabase": "supabase", "firebase-admin": "firebase", "python-telegram-bot": "telegram",
         "aiogram": "telegram", "pytelegrambotapi": "telegram"}
+# How a file shows that it uses a technology, besides importing an npm package of NPM. Python: by module name.
+PY_MODULES = {"fastapi": "fastapi", "django": "django", "rest_framework": "django", "flask": "flask",
+              "sqlalchemy": "sqlalchemy", "flask_sqlalchemy": "sqlalchemy", "sqlmodel": "sqlalchemy",
+              "pandas": "pandas", "numpy": "numpy", "torch": "pytorch", "tensorflow": "tensorflow",
+              "streamlit": "streamlit", "telegram": "telegram", "aiogram": "telegram", "telebot": "telegram"}
+PHP_MARKS = {"laravel": re.compile(r"Illuminate\\|\bRoute::|@(?:extends|section|csrf|if|foreach)\b"),
+             "livewire": re.compile(r"Livewire\\|<livewire:|@livewire"), "symfony": re.compile(r"Symfony\\")}
+JS_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\brequire\()\s*\(?\s*['"]((?:@[\w.\-]+/)?[\w.\-]+)""")
+PY_IMPORT = re.compile(r"(?m)^\s*(?:from|import)\s+(\w+)")
+TAILWIND_CLASS = re.compile(r"""class(?:Name)?=["'{][^>]*\b(?:flex|grid|[pm][xytblr]?-\d|text-(?:xs|sm|lg|xl|\w+-\d+)|"""
+                            r"""bg-\w+|rounded|w-\w+)""")
+SUFFIX_LANGUAGES = {".ts": "typescript", ".tsx": "typescript", ".js": "javascript", ".jsx": "javascript",
+                    ".mjs": "javascript", ".cjs": "javascript", ".py": "python", ".php": "php", ".rs": "rust",
+                    ".go": "go", ".cs": "csharp", ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
+                    ".dart": "dart", ".swift": "swift", ".rb": "ruby", ".c": "c", ".h": "c", ".cpp": "cpp",
+                    ".hpp": "cpp", ".cc": "cpp"}
+JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".astro", ".vue", ".svelte")
+FRONT_END = JS_SUFFIXES + (".css", ".scss", ".sass", ".less", ".html")
+# Frameworks that wrap a whole project: its files do not import them, so all its code of these kinds is theirs.
+WRAPPERS = {"astro": FRONT_END, "nextjs": FRONT_END, "nuxt": FRONT_END, "svelte": FRONT_END, "vue": FRONT_END,
+            "angular": FRONT_END, "expo": FRONT_END, "tauri": (".rs",), "flutter": (".dart",),
+            "dotnet": (".cs",), "spring": (".java", ".kt")}
+BUILD_TOOLS = {"vite"}    # nobody writes the project in them
 COMPOSER = {"laravel/framework": "laravel", "livewire/livewire": "livewire", "symfony/framework-bundle": "symfony"}
 CARGO = {"tauri": "tauri"}
 COMPOSE_IMAGES = {"mysql": "mysql", "mariadb": "mariadb", "postgres": "postgres", "mongo": "mongodb",
@@ -194,19 +223,41 @@ def lines_in(path, data):
     return 0 if lines and len(data) / len(lines) > MINIFIED_LINE else len(lines)
 
 
+def technologies_in(suffix, text):
+    """The technologies a source file is written with: its language, what it imports and the frameworks around it."""
+    found = {SUFFIX_LANGUAGES[suffix]} if suffix in SUFFIX_LANGUAGES else set()
+    if suffix in JS_SUFFIXES:
+        found |= {NPM[name] for name in JS_IMPORT.findall(text) if name in NPM}
+    elif suffix == ".py":
+        found |= {PY_MODULES[name] for name in PY_IMPORT.findall(text) if name in PY_MODULES}
+    elif suffix == ".php":
+        found |= {tech for tech, mark in PHP_MARKS.items() if mark.search(text)}
+    if suffix in JS_SUFFIXES + (".php", ".html") and TAILWIND_CLASS.search(text):
+        found.add("tailwind")
+    found |= {tech for tech, suffixes in WRAPPERS.items() if suffix in suffixes}
+    return found - BUILD_TOOLS
+
+
 def lines_of_code(repo):
-    """The lines of code of a repository's default branch, counted in its tarball: the API only gives bytes."""
+    """The lines of code of a repository's default branch, and those of each technology, counted in its tarball: the
+    API only gives bytes. A wrapper is counted whether the repository uses it or not: technologies() decides that."""
     branch = urllib.parse.quote(repo["defaultBranchRef"]["name"])
     raw = call(f"https://api.github.com/repos/{repo['nameWithOwner']}/tarball/{branch}", accept="application/vnd.github.raw")
     if raw is None:  # counting it as 0 would publish a wrong ranking
         raise SystemExit("A repository's code could not be downloaded. Nothing was published.")
-    total = 0
+    total, by_tech = 0, Counter()
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         for member in tar:
             path = member.name.partition("/")[2]  # without the tarball's own top folder
             if member.isfile() and path.lower().endswith(CODE_SUFFIXES):
-                total += lines_in(path, tar.extractfile(member).read())
-    return total
+                data = tar.extractfile(member).read()
+                lines = lines_in(path, data)
+                if lines:
+                    total += lines
+                    suffix = os.path.splitext(path)[1].lower()
+                    for tech in technologies_in(suffix, data.decode("utf-8", "replace")):
+                        by_tech[tech] += lines
+    return total, by_tech
 
 
 def short_number(n):
@@ -401,12 +452,23 @@ def top_stacks(projects, count=TOP):
         stack, behind = best_stack(left)
         if not stack:
             break
-        stacks.append({"techs": stack, "projects": len(behind),
+        by_tech = sum((left[k]["by_tech"] for k in behind), Counter())
+        stacks.append({"techs": main_technologies(stack, by_tech), "projects": len(behind),
                        "lines": sum(left[k]["lines"] for k in behind)})
         for k in behind:
             del left[k]
     # A round may have needed a database the projects left after it did not have: the card ranks by lines.
     return sorted(stacks, key=lambda st: st["lines"], reverse=True)
+
+
+def main_technologies(techs, by_tech):
+    """A stack's technologies as its row names them: the most code first, then its databases in second place
+    whatever their code, without the ones that have almost none."""
+    ranked = sorted(techs, key=lambda t: (-by_tech[t], order(t)))
+    databases = [t for t in ranked if t in DATABASES]
+    others = [t for t in ranked if t not in DATABASES]
+    others = [t for t in others if by_tech[t] >= TECH_LINES] or others[:1]
+    return others[:1] + databases + others[1:]
 
 
 def order(tech):
@@ -528,22 +590,26 @@ def main():
     # One repository under two owners (a copy kept in an organization) counts once: its biggest copy.
     recent = [r for r in recent if r["languages"]["edges"] and r.get("defaultBranchRef")]
     with ThreadPoolExecutor(READERS) as pool:
-        read = list(pool.map(lambda r: (r, technologies(r), lines_of_code(r)), recent))
+        read = list(pool.map(lambda r: (r, technologies(r), *lines_of_code(r)), recent))
     by_name = {}
-    for repo, techs, lines in read:
+    for repo, techs, lines, by_tech in read:
+        by_tech = Counter({t: n for t, n in by_tech.items() if t in techs})
         target = repo["defaultBranchRef"].get("target") or {}
         commits = (target.get("history") or {}).get("totalCount", 0)
         name = repo["nameWithOwner"].split("/", 1)[1].lower()
-        known = by_name.get(name, {"techs": set(), "lines": 0, "commits": 0})
+        known = by_name.get(name, {"techs": set(), "lines": 0, "commits": 0, "by_tech": Counter()})
         by_name[name] = {"techs": known["techs"] | techs, "lines": max(known["lines"], lines),
-                         "commits": max(known["commits"], commits)}
+                         "commits": max(known["commits"], commits),
+                         "by_tech": by_tech if lines >= known["lines"] else known["by_tech"]}
         if verbose:
-            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} ({lines:,} lines, {commits} commits)")
+            print(f"  {repo['nameWithOwner']} -> {project_of(name)}: {sorted(techs)} ({lines:,} lines, {commits} commits) "
+                  f"{dict(by_tech.most_common())}")
     projects = {}
     for name, repo in by_name.items():
-        known = projects.get(project_of(name), {"techs": set(), "lines": 0, "commits": 0})
+        known = projects.get(project_of(name), {"techs": set(), "lines": 0, "commits": 0, "by_tech": Counter()})
         projects[project_of(name)] = {"techs": known["techs"] | repo["techs"], "lines": known["lines"] + repo["lines"],
-                                      "commits": known["commits"] + repo["commits"]}
+                                      "commits": known["commits"] + repo["commits"],
+                                      "by_tech": known["by_tech"] + repo["by_tech"]}
     # Only projects with the user's own commits: an organization repository only others work on is not their stack.
     projects = {k: v for k, v in projects.items() if v["techs"] and v["commits"]}
     stacks = top_stacks(projects)
