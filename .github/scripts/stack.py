@@ -26,7 +26,7 @@ A row names the main technologies, not every part, grouped by language: a framew
 its other libraries (Astro, TypeScript, React). The group with the most code goes first and the database always after it;
 styling (Tailwind) closes the row. None is under TECH_LINES lines (an Express file that only starts the site, a Vite configuration). A language has the
 lines of its files; a library, those of the files that import it; a framework that wraps a whole front end (Astro,
-Next.js), all the front-end code of its repository. These overlap: a .tsx file counts for TypeScript, React and Astro.
+Next.js), all the front-end code of the package that declares it. These overlap: a .tsx file counts for TypeScript, React and Astro.
 A project the user has no commit in (an organization repository only others work on) is not their stack and does
 not count.
 
@@ -185,6 +185,7 @@ DB_SCHEMES = {"postgres": "postgres", "postgresql": "postgres", "pgsql": "postgr
               "rediss": "redis"}
 
 QUERY = """query($cursor: String, $me: ID!) { viewer { repositories(first: 100, after: $cursor, isFork: false,
+  affiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR],
   ownerAffiliations: [OWNER, ORGANIZATION_MEMBER, COLLABORATOR]) {
     pageInfo { hasNextPage endCursor }
     nodes { nameWithOwner isPrivate pushedAt
@@ -237,7 +238,7 @@ def lines_in(path, data):
 
 
 def technologies_in(suffix, text):
-    """The technologies a source file is written with: its language, what it imports and the frameworks around it."""
+    """The technologies a source file is written with: its language, and what it imports."""
     found = {SUFFIX_LANGUAGES[suffix]} if suffix in SUFFIX_LANGUAGES else set()
     if suffix in JS_SUFFIXES:
         found |= {NPM[name] for name in JS_IMPORT.findall(text) if name in NPM}
@@ -247,30 +248,37 @@ def technologies_in(suffix, text):
         found |= {tech for tech, mark in PHP_MARKS.items() if mark.search(text)}
     if suffix in JS_SUFFIXES + (".php", ".html") and TAILWIND_CLASS.search(text):
         found.add("tailwind")
-    found |= {tech for tech, suffixes in WRAPPERS.items() if suffix in suffixes}
     return found - NOT_NAMED
 
 
 def lines_of_code(repo):
     """The lines of code of a repository's default branch, and those of each technology, counted in its tarball: the
-    API only gives bytes. A wrapper is counted whether the repository uses it or not: technologies() decides that."""
+    API only gives bytes. A wrapper has the code under the package.json that declares it (in a monorepo, the mobile
+    app's Expo does not take the web's code), or the whole repository's when none does."""
     branch = urllib.parse.quote(repo["defaultBranchRef"]["name"])
     raw = call(f"https://api.github.com/repos/{repo['nameWithOwner']}/tarball/{branch}", accept="application/vnd.github.raw")
     if raw is None:  # counting it as 0 would publish a wrong ranking
         raise SystemExit("A repository's code could not be downloaded. Nothing was published.")
-    total, by_tech = 0, Counter()
+    files, packages, by_tech = [], {}, Counter()   # packages: the folders that declare each wrapper
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         for member in tar:
             path = member.name.partition("/")[2]  # without the tarball's own top folder
-            if member.isfile() and path.lower().endswith(CODE_SUFFIXES):
+            if member.isfile() and path.endswith("package.json") and not any(f"/{d}" in f"/{path}" for d in SKIP_DIRS):
+                text = tar.extractfile(member).read().decode("utf-8", "replace")
+                for tech in from_manifest("package.json", text) & set(WRAPPERS):
+                    packages.setdefault(tech, []).append(path[:-len("package.json")])
+            elif member.isfile() and path.lower().endswith(CODE_SUFFIXES):
                 data = tar.extractfile(member).read()
                 lines = lines_in(path, data)
                 if lines:
-                    total += lines
                     suffix = os.path.splitext(path)[1].lower()
                     for tech in technologies_in(suffix, data.decode("utf-8", "replace")):
                         by_tech[tech] += lines
-    return total, by_tech
+                    files.append((path, suffix, lines))
+    for tech, suffixes in WRAPPERS.items():
+        by_tech[tech] = sum(lines for path, suffix, lines in files
+                            if suffix in suffixes and path.startswith(tuple(packages.get(tech, [""]))))
+    return sum(lines for _, _, lines in files), by_tech
 
 
 def short_number(n):
