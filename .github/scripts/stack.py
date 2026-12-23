@@ -22,8 +22,9 @@ and Django settings. The engine a .env example names in DB_ENGINE is the one the
 drivers and defaults of other relational databases.
 The card shows each stack's logos, how many projects use it, and their lines of code (34.5k).
 
-A row names the main technologies, not every part: the ones with the most code first, the database always second,
-and none under TECH_LINES lines (an Express file that only starts the site, a Vite configuration). A language has the
+A row names the main technologies, not every part, grouped by language: a framework, the language it is written in and
+its other libraries (Astro, TypeScript, React). The group with the most code goes first and the database always after it;
+styling (Tailwind) closes the row. None is under TECH_LINES lines (an Express file that only starts the site, a Vite configuration). A language has the
 lines of its files; a library, those of the files that import it; a framework that wraps a whole front end (Astro,
 Next.js), all the front-end code of its repository. These overlap: a .tsx file counts for TypeScript, React and Astro.
 A project the user has no commit in (an organization repository only others work on) is not their stack and does
@@ -152,7 +153,19 @@ FRONT_END = JS_SUFFIXES + (".css", ".scss", ".sass", ".less", ".html")
 WRAPPERS = {"astro": FRONT_END, "nextjs": FRONT_END, "nuxt": FRONT_END, "svelte": FRONT_END, "vue": FRONT_END,
             "angular": FRONT_END, "expo": FRONT_END, "tauri": (".rs",), "flutter": (".dart",),
             "dotnet": (".cs",), "spring": (".java", ".kt")}
-BUILD_TOOLS = {"vite"}    # nobody writes the project in them
+# The language each technology belongs to, to name them together. TypeScript and JavaScript are one family.
+FAMILIES = {
+    "python": {"python", "django", "flask", "fastapi", "streamlit", "sqlalchemy", "pandas", "numpy", "pytorch",
+               "tensorflow"},
+    "php": {"php", "laravel", "livewire", "symfony"},
+    "js": {"typescript", "javascript", "react", "nextjs", "vue", "nuxt", "svelte", "angular", "astro", "threejs",
+           "mui", "jquery", "d3", "electron", "reactnative", "expo", "obsidian", "remotion", "node", "express",
+           "nestjs", "fastify", "hono", "prisma", "drizzle"},
+    "rust": {"rust", "tauri"}, "dart": {"dart", "flutter"}, "csharp": {"csharp", "dotnet"},
+    "jvm": {"java", "kotlin", "spring"},
+}
+STYLING = {"tailwind", "bootstrap"}
+NOT_NAMED = {"vite", "pandas"}   # parts of a stack, not what it is built on: a build tool and a helper library
 COMPOSER = {"laravel/framework": "laravel", "livewire/livewire": "livewire", "symfony/framework-bundle": "symfony"}
 CARGO = {"tauri": "tauri"}
 COMPOSE_IMAGES = {"mysql": "mysql", "mariadb": "mariadb", "postgres": "postgres", "mongo": "mongodb",
@@ -235,7 +248,7 @@ def technologies_in(suffix, text):
     if suffix in JS_SUFFIXES + (".php", ".html") and TAILWIND_CLASS.search(text):
         found.add("tailwind")
     found |= {tech for tech, suffixes in WRAPPERS.items() if suffix in suffixes}
-    return found - BUILD_TOOLS
+    return found - NOT_NAMED
 
 
 def lines_of_code(repo):
@@ -461,14 +474,29 @@ def top_stacks(projects, count=TOP):
     return sorted(stacks, key=lambda st: st["lines"], reverse=True)
 
 
+def family(tech):
+    """The language family a technology belongs to; its own name when it has none."""
+    return next((name for name, members in FAMILIES.items() if tech in members), tech)
+
+
 def main_technologies(techs, by_tech):
-    """A stack's technologies as its row names them: the most code first, then its databases in second place
-    whatever their code, without the ones that have almost none."""
+    """A stack's technologies as its row names them, without the ones that have almost no code: one group per
+    language (its main framework, the language, the rest), the group with the most code first, then the databases
+    whatever their code, the other groups, and styling last."""
     ranked = sorted(techs, key=lambda t: (-by_tech[t], order(t)))
     databases = [t for t in ranked if t in DATABASES]
     others = [t for t in ranked if t not in DATABASES]
     others = [t for t in others if by_tech[t] >= TECH_LINES] or others[:1]
-    return others[:1] + databases + others[1:]
+    groups = {}
+    for tech in sorted(others, key=lambda t: t in STYLING):  # by code, styling last
+        groups.setdefault(family(tech), []).append(tech)
+    rows = []
+    for group in groups.values():
+        languages = [t for t in group if CATALOG[t][1] == "language"]
+        frameworks = [t for t in group if CATALOG[t][1] in ("frontend", "app", "backend")]
+        lead = frameworks[:1] + languages
+        rows.append(lead + [t for t in group if t not in lead])
+    return rows[0] + databases + [t for row in rows[1:] for t in row] if rows else databases
 
 
 def order(tech):
