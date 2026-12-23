@@ -23,7 +23,7 @@ drivers and defaults of other relational databases.
 The card shows each stack's logos, how many projects use it, and their lines of code (34.5k).
 
 A row names the main technologies, not every part, grouped by language: a framework, the language it is written in and
-its other libraries (Django, Python, pandas). The group with the most code goes first and the database always after it;
+its other libraries (Astro, TypeScript, React). The group with the most code goes first and the database always after it;
 styling (Tailwind) closes the row. None is under TECH_LINES lines (an Express file that only starts the site, a Vite configuration). A language has the
 lines of its files; a library, those of the files that import it; a framework that wraps a whole front end (Astro,
 Next.js), all the front-end code of its repository. These overlap: a .tsx file counts for TypeScript, React and Astro.
@@ -165,7 +165,7 @@ FAMILIES = {
     "jvm": {"java", "kotlin", "spring"},
 }
 STYLING = {"tailwind", "bootstrap"}
-BUILD_TOOLS = {"vite"}    # nobody writes the project in them
+NOT_NAMED = {"vite", "pandas"}   # parts of a stack, not what it is built on: a build tool and a helper library
 COMPOSER = {"laravel/framework": "laravel", "livewire/livewire": "livewire", "symfony/framework-bundle": "symfony"}
 CARGO = {"tauri": "tauri"}
 COMPOSE_IMAGES = {"mysql": "mysql", "mariadb": "mariadb", "postgres": "postgres", "mongo": "mongodb",
@@ -248,7 +248,7 @@ def technologies_in(suffix, text):
     if suffix in JS_SUFFIXES + (".php", ".html") and TAILWIND_CLASS.search(text):
         found.add("tailwind")
     found |= {tech for tech, suffixes in WRAPPERS.items() if suffix in suffixes}
-    return found - BUILD_TOOLS
+    return found - NOT_NAMED
 
 
 def lines_of_code(repo):
