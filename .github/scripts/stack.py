@@ -14,10 +14,12 @@ stack. The script takes the three technologies (at least one of them not a langu
 them together, then adds every technology all of those projects also share: the whole stack they have in common. A
 project counts for a stack only if the stack names its backend framework and its database, and a stack with more
 technologies that keeps at least 90 % of those lines wins over a broader one. Those projects are then set aside and the next stack is found among
-the rest, so the three stacks never share a project. Only a stack that names a database makes the card: projects
-that share no database (a static site, a front end whose data sits behind an API in another repository) are not a
-whole stack, however much code they have, and the card shows fewer rows rather than one of them. Databases are
-read from dependencies, compose files, .env examples (DB_CONNECTION, *_URL), Prisma schemas and Django settings.
+the rest, so the three stacks never share a project. A stack makes the card if it names a database, or if a project
+behind it is big (BIG_PROJECT lines or more): a small project with no database (a static site) is not a whole stack,
+but a large desktop app is, even one made only of languages. The card shows fewer rows rather than a small one.
+Databases are read from dependencies, compose files, .env examples (DB_CONNECTION, DB_ENGINE, *_URL), Prisma schemas
+and Django settings. The engine a .env example names in DB_ENGINE is the one the project runs on: it replaces the
+drivers and defaults of other relational databases.
 The card shows each stack's logos, how many projects use it, and their lines of code (34.5k).
 A project the user has no commit in (an organization repository only others work on) is not their stack and does
 not count.
@@ -36,7 +38,9 @@ from pathlib import Path
 import crt
 
 STACK_DAYS = 365          # repositories pushed to within this many days count
-LANGUAGE_SHARE = 0.15     # a language counts in a project when it is at least this share of its code
+LANGUAGE_SHARE = 0.15     # a language counts in a project when it is at least this share of its code...
+LANGUAGE_BYTES = 40_000   # ...or this much of it, however big the project is
+BIG_PROJECT = 25_000      # a project with this many lines makes the card without a database
 TOP = 3                   # stacks on the card
 SPECIFIC_SHARE = 0.9      # a stack with more technologies wins if it keeps this share of the lines
 MOST_SHOWN = 8            # logos in a stack's row
@@ -129,6 +133,7 @@ MANIFEST_NAMES = {"package.json", "pyproject.toml", "Pipfile", "composer.json", 
                   "pom.xml", "build.gradle", "build.gradle.kts", ".env.example", ".env.sample", ".env.template",
                   ".env.dist", "schema.prisma", "settings.py"}
 DATABASES = {t for t, (_, kind, _) in CATALOG.items() if kind == "database"}
+RELATIONAL = {"mysql", "mariadb", "postgres", "sqlite"}
 # The server side of a stack: a project counts for a stack only if the stack names its backend framework and its
 # database (a Flask app and a Laravel app are not one stack because both use React).
 SERVER_SIDE = [{t for t, (_, kind, _) in CATALOG.items() if kind == k} for k in ("backend", "database")]
@@ -224,7 +229,7 @@ def technologies(repo):
     total = sum(e["size"] for e in edges) or 1
     for e in edges:
         tech = LANGUAGES.get(e["node"]["name"])
-        if tech and e["size"] / total >= LANGUAGE_SHARE:
+        if tech and (e["size"] / total >= LANGUAGE_SHARE or e["size"] >= LANGUAGE_BYTES):
             found.add(tech)
     branch = (repo.get("defaultBranchRef") or {}).get("name")
     if not branch:
@@ -249,14 +254,26 @@ def technologies(repo):
     if any(n.endswith((".sqlite", ".sqlite3", ".db")) for n in names):
         found.add("sqlite")
     manifests = sorted((p for p in paths if is_manifest(p)), key=lambda p: p.count("/"))[:MANIFESTS_PER_REPO]
+    engine = None
     for path in manifests:
         raw = call(f"https://api.github.com/repos/{nwo}/contents/{urllib.parse.quote(path)}"
                    f"?ref={urllib.parse.quote(branch)}", accept="application/vnd.github.raw")
         if raw:
-            found |= from_manifest(path.rsplit("/", 1)[-1], raw.decode("utf-8", "replace"))
+            name, text = path.rsplit("/", 1)[-1], raw.decode("utf-8", "replace")
+            found |= from_manifest(name, text)
+            if name.startswith(".env"):
+                engine = engine or database_engine(text)
+    if engine:
+        found = (found - RELATIONAL) | {engine}
     if found & NODE_SERVERS:
         found.add("node")
     return found
+
+
+def database_engine(text):
+    """The database a .env example sets in DB_ENGINE (django.db.backends.mysql), or None."""
+    match = re.search(r"(?im)^\s*DB_ENGINE\s*=\s*[\"']?(?:[\w]+\.)*([a-z0-9]+)", text)
+    return DB_SCHEMES.get(match.group(1).lower()) if match else None
 
 
 def from_manifest(name, text):
@@ -340,6 +357,8 @@ def candidates(projects):
                     if any(CATALOG[t][1] != "language" for t in c)]
             if sets:
                 break
+        if not sets and len(techs) > 1:  # a project made only of languages (Rust and Python)
+            sets = [frozenset(techs)]
         for trio in sets:
             behind = [k for k, p in projects.items() if trio <= p["techs"]]
             for side in SERVER_SIDE:
@@ -356,9 +375,11 @@ def candidates(projects):
 def best_stack(projects):
     """The stack with the most lines of code behind it, or a more specific one: a stack that adds technologies and
     keeps nearly all of those lines says more (Django rather than plain Python when
-    the only other project behind the broad one is a small Flask app). Only a stack that names a database counts.
+    the only other project behind the broad one is a small Flask app). Only a stack that names a
+    database, or with a big project behind it, counts.
     Returns (stack, its projects)."""
-    found = {behind: item for behind, item in candidates(projects).items() if item[0] & DATABASES}
+    found = {behind: item for behind, item in candidates(projects).items()
+             if item[0] & DATABASES or max(projects[k]["lines"] for k in behind) >= BIG_PROJECT}
     if not found:
         return [], []
 
