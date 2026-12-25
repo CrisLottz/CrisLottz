@@ -1,0 +1,37 @@
+{
+ "stacks": [
+  {
+   "stack": [
+    "Django",
+    "Python",
+    "PostgreSQL",
+    "React",
+    "TypeScript"
+   ],
+   "projects": 1,
+   "lines_of_code": 95379
+  },
+  {
+   "stack": [
+    "Django",
+    "Python",
+    "MySQL",
+    "Astro",
+    "TypeScript",
+    "React",
+    "Tailwind CSS"
+   ],
+   "projects": 1,
+   "lines_of_code": 85051
+  },
+  {
+   "stack": [
+    "Rust",
+    "Python"
+   ],
+   "projects": 1,
+   "lines_of_code": 42217
+  }
+ ],
+ "updated": "2026-12-25"
+}
