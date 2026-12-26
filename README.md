@@ -7,7 +7,7 @@
 
 ### Hi, I'm Cristopher Eugarrios Lottz   
 
-I'm a bilingual (English/Spanish) Computer Science Engineer and Full-Stack Developer. I build and run the software and infrastructure behind legal teams across the
+I'm a bilingual (English/Spanish) Computer Science Engineer and Full-Stack Developer specialized in data and internal systems. I build and run the software and infrastructure behind legal teams across the
 US: web apps, APIs, databases, deployments and reporting.
 
 Co-Founder at [Strivex Labs](https://strivexlabs.com).
